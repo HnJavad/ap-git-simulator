@@ -294,3 +294,56 @@ std::vector<FileEntry> FileSystem::get_all_files_under(const Folder* base) const
 const File* FileSystem::get_file_in_current(const std::string& file_name) const {
     return current_dir->find_file_const(file_name);
 }
+
+void FileSystem::write_file_at_relative_path(Folder* base,
+                                             const std::string& rel_path,
+                                             const std::vector<std::string>& lines) {
+    std::stringstream ss(rel_path);
+    std::string segment;
+    std::vector<std::string> parts;
+    while (std::getline(ss, segment, '/')) {
+        if (!segment.empty())
+            parts.push_back(segment);
+    }
+    if (parts.empty())
+        return;
+
+    Folder* curr = base;
+    for (size_t i = 0; i + 1 < parts.size(); ++i) {
+        Folder* sub = curr->find_subfolder(parts[i]);
+        if (sub == nullptr)
+            sub = curr->add_subfolder(parts[i]);
+        curr = sub;
+    }
+
+    const std::string& fname = parts.back();
+    File* f = curr->find_file(fname);
+    if (f == nullptr) {
+        File new_file(fname);
+        new_file.set_lines(lines);
+        curr->add_file(new_file);
+    } else {
+        f->set_lines(lines);
+    }
+}
+
+void FileSystem::delete_file_at_relative_path(Folder* base, const std::string& rel_path) {
+    std::stringstream ss(rel_path);
+    std::string segment;
+    std::vector<std::string> parts;
+    while (std::getline(ss, segment, '/')) {
+        if (!segment.empty())
+            parts.push_back(segment);
+    }
+    if (parts.empty())
+        return;
+
+    Folder* curr = base;
+    for (size_t i = 0; i + 1 < parts.size(); ++i) {
+        curr = curr->find_subfolder(parts[i]);
+        if (curr == nullptr)
+            return;
+    }
+    if (curr->has_file(parts.back()))
+        curr->remove_file(parts.back());
+}

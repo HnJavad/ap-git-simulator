@@ -77,6 +77,10 @@ public:
                                   const std::string& file_name = "") const;
     std::vector<FileEntry> get_all_files_under(const Folder* base) const;
     const File* get_file_in_current(const std::string& file_name) const;
+    void write_file_at_relative_path(Folder* base,
+                                     const std::string& rel_path,
+                                     const std::vector<std::string>& lines);
+    void delete_file_at_relative_path(Folder* base, const std::string& rel_path);
 
 private:
     Folder* root;
