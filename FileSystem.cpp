@@ -310,6 +310,8 @@ void FileSystem::write_file_at_relative_path(Folder* base,
 
     Folder* curr = base;
     for (size_t i = 0; i + 1 < parts.size(); ++i) {
+        if (curr->has_file(parts[i]))
+            throw GitException("fatal: path conflict between file and directory at '" + rel_path + "'");
         Folder* sub = curr->find_subfolder(parts[i]);
         if (sub == nullptr)
             sub = curr->add_subfolder(parts[i]);
@@ -317,6 +319,9 @@ void FileSystem::write_file_at_relative_path(Folder* base,
     }
 
     const std::string& fname = parts.back();
+    if (curr->has_subfolder(fname))
+        throw GitException("fatal: path conflict between file and directory at '" + rel_path + "'");
+
     File* f = curr->find_file(fname);
     if (f == nullptr) {
         File new_file(fname);
