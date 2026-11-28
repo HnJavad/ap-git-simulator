@@ -391,6 +391,23 @@ void Repository::branch_delete(const std::string& branch_name) {
     branches.erase(branches.begin() + idx);
 }
 
+bool Repository::has_uncommitted_changes(const FileSystem& fs) const {
+    std::vector<FileEntry> head_snap = get_head_snapshot();
+    std::vector<FileEntry> ws_files = fs.get_all_files_under(repo_root);
+    std::vector<FileEntry> sorted_staging = staging;
+    std::sort(sorted_staging.begin(), sorted_staging.end());
+
+    if (sorted_staging != head_snap)
+        return true;
+
+    for (size_t i = 0; i < sorted_staging.size(); ++i) {
+        int w_idx = find_entry_index(ws_files, sorted_staging[i].get_path());
+        if (w_idx == -1 || ws_files[w_idx].get_lines() != sorted_staging[i].get_lines())
+            return true;
+    }
+    return false;
+}
+
 void Repository::apply_snapshot_to_workspace(FileSystem& fs,
                                              const std::vector<FileEntry>& target_snap) {
     for (size_t i = 0; i < staging.size(); ++i) {
@@ -430,11 +447,23 @@ void Repository::checkout(FileSystem& fs, const std::string& target) {
         throw GitException("error: pathspec '" + target + "' did not match any branch or commit");
     }
 
+    if (has_uncommitted_changes(fs))
+        throw GitException("error: your local changes would be overwritten by checkout; commit or reset them first");
+
     std::vector<FileEntry> target_snap;
     if (target_commit_id != -1) {
         const Commit* tc = find_commit(target_commit_id);
         if (tc != nullptr)
             target_snap = tc->get_snapshot();
+    }
+
+    std::vector<FileEntry> ws_files = fs.get_all_files_under(repo_root);
+    for (size_t i = 0; i < ws_files.size(); ++i) {
+        bool is_untracked = (find_entry_index(staging, ws_files[i].get_path()) == -1);
+        if (is_untracked && find_entry_index(target_snap, ws_files[i].get_path()) != -1) {
+            throw GitException("error: untracked working tree file '" + ws_files[i].get_path() +
+                               "' would be overwritten by checkout");
+        }
     }
 
     apply_snapshot_to_workspace(fs, target_snap);

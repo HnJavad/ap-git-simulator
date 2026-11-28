@@ -98,6 +98,7 @@ private:
     int find_branch_index(const std::string& name) const;
     int find_entry_index(const std::vector<FileEntry>& list, const std::string& path) const;
     bool is_path_under_prefix(const std::string& path, const std::string& prefix) const;
+    bool has_uncommitted_changes(const FileSystem& fs) const;
     void apply_snapshot_to_workspace(FileSystem& fs, const std::vector<FileEntry>& target_snap);
 };
 
