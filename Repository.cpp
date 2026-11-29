@@ -478,6 +478,46 @@ void Repository::checkout(FileSystem& fs, const std::string& target) {
     }
 }
 
+void Repository::diff(const FileSystem& fs, const std::string& file_name) const {
+    if (!is_valid_identifier(file_name))
+        throw GitException("fatal: '" + file_name + "' does not exist");
+
+    const File* ws_file = fs.get_file_in_current(file_name);
+    if (ws_file == nullptr)
+        throw GitException("fatal: '" + file_name + "' does not exist in working directory");
+
+    std::string rel_path = fs.get_relative_path(repo_root, fs.get_current_dir(), file_name);
+    int s_idx = find_entry_index(staging, rel_path);
+    if (s_idx == -1)
+        throw GitException("fatal: '" + file_name + "' is untracked (not in staging area)");
+
+    const std::vector<std::string>& old_lines = staging[s_idx].get_lines();
+    const std::vector<std::string>& new_lines = ws_file->get_lines();
+
+    size_t max_len = (old_lines.size() > new_lines.size())
+                         ? old_lines.size()
+                         : new_lines.size();
+
+    for (size_t i = 0; i < max_len; ++i) {
+        bool has_old = (i < old_lines.size());
+        bool has_new = (i < new_lines.size());
+
+        if (has_old && has_new) {
+            if (old_lines[i] != new_lines[i]) {
+                std::cout << "Line " << (i + 1) << ":\n";
+                std::cout << "- " << old_lines[i] << '\n';
+                std::cout << "+ " << new_lines[i] << '\n';
+            }
+        } else if (has_old) {
+            std::cout << "Line " << (i + 1) << ":\n";
+            std::cout << "- " << old_lines[i] << '\n';
+        } else if (has_new) {
+            std::cout << "Line " << (i + 1) << ":\n";
+            std::cout << "+ " << new_lines[i] << '\n';
+        }
+    }
+}
+
 // --- RepoManager ---
 
 RepoManager::RepoManager() {}
