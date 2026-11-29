@@ -57,7 +57,9 @@ Repository::Repository(Folder* root_dir)
       next_commit_id(1),
       current_branch("main"),
       is_detached(false),
-      detached_commit_id(-1) {
+      detached_commit_id(-1),
+      is_merging(false),
+      merge_target_commit_id(-1) {
     branches.push_back(Branch("main", -1));
 }
 
@@ -109,6 +111,16 @@ int Repository::find_entry_index(const std::vector<FileEntry>& list,
             return static_cast<int>(i);
     }
     return -1;
+}
+
+bool Repository::resolve_conflict_path(const std::string& path) {
+    for (size_t i = 0; i < unresolved_conflicts.size(); ++i) {
+        if (unresolved_conflicts[i] == path) {
+            unresolved_conflicts.erase(unresolved_conflicts.begin() + i);
+            return true;
+        }
+    }
+    return false;
 }
 
 bool Repository::is_path_under_prefix(const std::string& path, const std::string& prefix) const {
@@ -453,6 +465,8 @@ void Repository::apply_snapshot_to_workspace(FileSystem& fs,
 }
 
 void Repository::checkout(FileSystem& fs, const std::string& target) {
+    if (is_merging)
+        throw GitException("error: you have unmerged files; cannot checkout");
     int b_idx = find_branch_index(target);
     bool target_is_branch = (b_idx != -1);
     int target_commit_id = -1;
@@ -574,6 +588,9 @@ int Repository::find_common_ancestor(int id1, int id2) const {
 }
 
 void Repository::merge(FileSystem& fs, const std::string& branch_name) {
+    if (is_merging)
+        throw GitException("error: merge already in progress; resolve conflicts and commit");
+
     if (is_detached)
         throw GitException("fatal: cannot merge in detached HEAD state");
 
@@ -615,7 +632,7 @@ void Repository::merge(FileSystem& fs, const std::string& branch_name) {
         return;
     }
 
-    // Case 3: Clean three-way Auto-Merge
+    // Case 3 & 4: Three-way merge with conflict markers
     UserConfig* cfg = UserConfig::get_instance();
     if (!cfg->is_configured())
         throw GitException("fatal: author identity unknown (configure user.name and user.email)");
@@ -645,6 +662,8 @@ void Repository::merge(FileSystem& fs, const std::string& branch_name) {
     std::vector<FileEntry> clean_staged_entries;
     std::vector<FileEntry> workspace_updates;
     std::vector<std::string> workspace_deletions;
+    std::vector<std::string> conflict_messages;
+    std::vector<std::string> conflict_paths;
 
     for (size_t p = 0; p < all_paths.size(); ++p) {
         const std::string& path = all_paths[p];
@@ -707,6 +726,8 @@ void Repository::merge(FileSystem& fs, const std::string& branch_name) {
         if (O.size() > max_len) max_len = O.size();
 
         std::vector<std::string> merged_lines;
+        bool file_conflict = false;
+
         for (size_t i = 0; i < max_len; ++i) {
             bool hasB = (i < B.size());
             bool hasH = (i < H.size());
@@ -726,12 +747,26 @@ void Repository::merge(FileSystem& fs, const std::string& branch_name) {
                 if (hasH)
                     merged_lines.push_back(hLine);
             } else {
-                throw GitException("CONFLICT (content): Merge conflict in " + path);
+                file_conflict = true;
+                merged_lines.push_back("<<<<<<< HEAD");
+                if (hasH)
+                    merged_lines.push_back(hLine);
+                merged_lines.push_back("=======");
+                if (hasO)
+                    merged_lines.push_back(oLine);
+                merged_lines.push_back(">>>>>>> " + branch_name);
             }
         }
 
-        clean_staged_entries.push_back(FileEntry(path, merged_lines));
-        workspace_updates.push_back(FileEntry(path, merged_lines));
+        if (file_conflict) {
+            conflict_messages.push_back("CONFLICT (content): Merge conflict in " + path);
+            conflict_paths.push_back(path);
+            workspace_updates.push_back(FileEntry(path, merged_lines));
+            clean_staged_entries.push_back(FileEntry(path, H));
+        } else {
+            clean_staged_entries.push_back(FileEntry(path, merged_lines));
+            workspace_updates.push_back(FileEntry(path, merged_lines));
+        }
     }
 
     for (size_t i = 0; i < workspace_deletions.size(); ++i) {
@@ -745,6 +780,18 @@ void Repository::merge(FileSystem& fs, const std::string& branch_name) {
 
     staging = clean_staged_entries;
     std::sort(staging.begin(), staging.end());
+
+    if (!conflict_paths.empty()) {
+        is_merging = true;
+        merge_target_commit_id = target_id;
+        unresolved_conflicts = conflict_paths;
+
+        for (size_t i = 0; i < conflict_messages.size(); ++i) {
+            std::cout << conflict_messages[i] << '\n';
+        }
+        std::cout << "Automatic merge failed; fix conflicts and then commit the result.\n";
+        return;
+    }
 
     std::string default_msg = "Merge branch '" + branch_name + "' into " + current_branch;
     Commit* merge_commit = new Commit(next_commit_id++,

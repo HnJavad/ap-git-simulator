@@ -96,6 +96,9 @@ private:
     bool is_detached;
     int detached_commit_id;
     std::vector<FileEntry> staging;
+    bool is_merging;
+    int merge_target_commit_id;
+    std::vector<std::string> unresolved_conflicts;
     
     int get_head_commit_id() const;
     const Commit* find_commit(int id) const;
@@ -108,6 +111,7 @@ private:
     std::vector<int> collect_ancestors(int start_id) const;
     bool is_ancestor_commit(int anc_id, int desc_id) const;
     int find_common_ancestor(int id1, int id2) const;
+    bool resolve_conflict_path(const std::string& path);
 };
 
 class RepoManager {
