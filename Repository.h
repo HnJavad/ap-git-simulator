@@ -27,14 +27,16 @@ private:
 class Commit {
 public:
     Commit(int cid,
-           int pid,
+           int p1,
+           int p2,
            const std::string& msg,
            const std::string& a_name,
            const std::string& a_email,
            const std::vector<FileEntry>& snap);
 
     int get_id() const { return id; }
-    int get_parent_id() const { return parent_id; }
+    int get_parent1() const { return parent1_id; }
+    int get_parent2() const { return parent2_id; }
     std::string get_message() const { return message; }
     std::string get_author_name() const { return author_name; }
     std::string get_author_email() const { return author_email; }
@@ -43,7 +45,8 @@ public:
 
 private:
     int id;
-    int parent_id;
+    int parent1_id;
+    int parent2_id;
     std::string message;
     std::string author_name;
     std::string author_email;
@@ -102,6 +105,7 @@ private:
     bool is_path_under_prefix(const std::string& path, const std::string& prefix) const;
     bool has_uncommitted_changes(const FileSystem& fs) const;
     void apply_snapshot_to_workspace(FileSystem& fs, const std::vector<FileEntry>& target_snap);
+    std::vector<int> collect_ancestors(int start_id) const;
 };
 
 class RepoManager {

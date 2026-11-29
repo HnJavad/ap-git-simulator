@@ -29,13 +29,15 @@ void UserConfig::set_email(const std::string& mail) {
 // --- Commit ---
 
 Commit::Commit(int cid,
-               int pid,
+               int p1,
+               int p2,
                const std::string& msg,
                const std::string& a_name,
                const std::string& a_email,
                const std::vector<FileEntry>& snap)
     : id(cid),
-      parent_id(pid),
+      parent1_id(p1),
+      parent2_id(p2),
       message(msg),
       author_name(a_name),
       author_email(a_email),
@@ -241,6 +243,7 @@ void Repository::commit(const FileSystem& fs, const std::string& message) {
     int parent_id = get_head_commit_id();
     Commit* new_commit = new Commit(next_commit_id++,
                                     parent_id,
+                                    -1,
                                     message,
                                     cfg->get_username(),
                                     cfg->get_email(),
@@ -330,24 +333,51 @@ void Repository::status(const FileSystem& fs) const {
     }
 }
 
+std::vector<int> Repository::collect_ancestors(int start_id) const {
+    std::vector<int> ancestors;
+    if (start_id == -1)
+        return ancestors;
+
+    std::vector<int> queue;
+    queue.push_back(start_id);
+
+    while (!queue.empty()) {
+        int curr = queue.front();
+        queue.erase(queue.begin());
+
+        if (std::find(ancestors.begin(), ancestors.end(), curr) != ancestors.end())
+            continue;
+        ancestors.push_back(curr);
+
+        const Commit* c = find_commit(curr);
+        if (c != nullptr) {
+            if (c->get_parent1() != -1)
+                queue.push_back(c->get_parent1());
+            if (c->get_parent2() != -1)
+                queue.push_back(c->get_parent2());
+        }
+    }
+    return ancestors;
+}
+
 void Repository::log() const {
-    int curr_id = get_head_commit_id();
-    if (curr_id == -1)
+    int hid = get_head_commit_id();
+    if (hid == -1)
         throw GitException("fatal: your current branch does not have any commits yet");
 
-    while (curr_id != -1) {
-        const Commit* c = find_commit(curr_id);
-        if (c == nullptr)
-            break;
+    std::vector<int> reachable_ids = collect_ancestors(hid);
+    std::sort(reachable_ids.begin(), reachable_ids.end());
 
+    for (int i = static_cast<int>(reachable_ids.size()) - 1; i >= 0; --i) {
+        const Commit* c = find_commit(reachable_ids[i]);
+        if (c == nullptr)
+            continue;
         std::cout << "commit " << c->get_id() << '\n';
         std::cout << "Author: " << c->get_author_name()
                   << " <" << c->get_author_email() << ">\n";
         std::cout << "Date: " << c->get_timestamp() << "\n\n";
         std::cout << c->get_message() << '\n';
-
-        curr_id = c->get_parent_id();
-        if (curr_id != -1)
+        if (i > 0)
             std::cout << '\n';
     }
 }
