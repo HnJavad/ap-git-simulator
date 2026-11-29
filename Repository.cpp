@@ -548,10 +548,56 @@ void Repository::diff(const FileSystem& fs, const std::string& file_name) const 
     }
 }
 
+bool Repository::is_ancestor_commit(int anc_id, int desc_id) const {
+    if (anc_id == -1 || desc_id == -1)
+        return false;
+    std::vector<int> desc_ancestors = collect_ancestors(desc_id);
+    return std::find(desc_ancestors.begin(), desc_ancestors.end(), anc_id) != desc_ancestors.end();
+}
+
 void Repository::merge(FileSystem& fs, const std::string& branch_name) {
-    (void)fs;
-    (void)branch_name;
-    throw GitException("merge: not implemented yet");
+    if (is_detached)
+        throw GitException("fatal: cannot merge in detached HEAD state");
+
+    int target_b_idx = find_branch_index(branch_name);
+    if (target_b_idx == -1)
+        throw GitException("merge: " + branch_name + " - not something we can merge");
+
+    if (has_uncommitted_changes(fs))
+        throw GitException("error: your local changes would be overwritten by merge; commit or reset first");
+
+    int head_id = get_head_commit_id();
+    int target_id = branches[target_b_idx].get_commit_id();
+    if (head_id == -1 || target_id == -1)
+        throw GitException("fatal: cannot merge branch with no commits");
+
+    // Case 1: Already up to date
+    if (head_id == target_id || is_ancestor_commit(target_id, head_id)) {
+        std::cout << "Already up to date\n";
+        return;
+    }
+
+    const Commit* target_commit = find_commit(target_id);
+    std::vector<FileEntry> target_snap = target_commit->get_snapshot();
+    std::vector<FileEntry> ws_files = fs.get_all_files_under(repo_root);
+
+    // Case 2: Fast-forward
+    if (is_ancestor_commit(head_id, target_id)) {
+        for (size_t i = 0; i < ws_files.size(); ++i) {
+            bool is_untracked = (find_entry_index(staging, ws_files[i].get_path()) == -1);
+            if (is_untracked && find_entry_index(target_snap, ws_files[i].get_path()) != -1) {
+                throw GitException("error: untracked working tree file '" + ws_files[i].get_path() +
+                                   "' would be overwritten by merge");
+            }
+        }
+        int curr_b_idx = find_branch_index(current_branch);
+        branches[curr_b_idx].set_commit_id(target_id);
+        apply_snapshot_to_workspace(fs, target_snap);
+        std::cout << "Fast-forward\n";
+        return;
+    }
+
+    throw GitException("merge: three-way merge not implemented yet");
 }
 
 // --- RepoManager ---

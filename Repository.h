@@ -106,6 +106,7 @@ private:
     bool has_uncommitted_changes(const FileSystem& fs) const;
     void apply_snapshot_to_workspace(FileSystem& fs, const std::vector<FileEntry>& target_snap);
     std::vector<int> collect_ancestors(int start_id) const;
+    bool is_ancestor_commit(int anc_id, int desc_id) const;
 };
 
 class RepoManager {
