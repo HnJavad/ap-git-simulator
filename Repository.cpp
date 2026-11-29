@@ -632,7 +632,7 @@ void Repository::merge(FileSystem& fs, const std::string& branch_name) {
         return;
     }
 
-    // Case 3 & 4: Three-way merge with conflict markers
+    // Case 3 & 4: Three-way merge
     UserConfig* cfg = UserConfig::get_instance();
     if (!cfg->is_configured())
         throw GitException("fatal: author identity unknown (configure user.name and user.email)");
@@ -679,6 +679,7 @@ void Repository::merge(FileSystem& fs, const std::string& branch_name) {
         std::vector<std::string> H = in_head ? head_snap[h_idx].get_lines() : std::vector<std::string>();
         std::vector<std::string> O = in_other ? target_snap[o_idx].get_lines() : std::vector<std::string>();
 
+        // 1. Both identical (or both deleted)
         if (in_head == in_other && (!in_head || H == O)) {
             if (in_head) {
                 clean_staged_entries.push_back(FileEntry(path, H));
@@ -689,6 +690,7 @@ void Repository::merge(FileSystem& fs, const std::string& branch_name) {
             continue;
         }
 
+        // 2. Unchanged in HEAD relative to base
         if (in_base && in_head && H == B) {
             if (in_other) {
                 clean_staged_entries.push_back(FileEntry(path, O));
@@ -699,6 +701,7 @@ void Repository::merge(FileSystem& fs, const std::string& branch_name) {
             continue;
         }
 
+        // 3. Unchanged in Target relative to base
         if (in_base && in_other && O == B) {
             if (in_head) {
                 clean_staged_entries.push_back(FileEntry(path, H));
@@ -709,18 +712,63 @@ void Repository::merge(FileSystem& fs, const std::string& branch_name) {
             continue;
         }
 
+        // 4. Added only in HEAD
         if (!in_base && in_head && !in_other) {
             clean_staged_entries.push_back(FileEntry(path, H));
             workspace_updates.push_back(FileEntry(path, H));
             continue;
         }
 
+        // 5. Added only in Target
         if (!in_base && !in_head && in_other) {
             clean_staged_entries.push_back(FileEntry(path, O));
             workspace_updates.push_back(FileEntry(path, O));
             continue;
         }
 
+        // 6. Modify/Delete conflict
+        if (in_base && ((in_head && !in_other) || (!in_head && in_other))) {
+            conflict_messages.push_back("CONFLICT (modify/delete): " + path);
+            conflict_paths.push_back(path);
+            if (in_head) {
+                clean_staged_entries.push_back(FileEntry(path, H));
+                workspace_updates.push_back(FileEntry(path, H));
+            } else {
+                workspace_updates.push_back(FileEntry(path, O));
+            }
+            continue;
+        }
+
+        // 7. Added in both branches with different content (add/add)
+        if (!in_base && in_head && in_other) {
+            size_t max_len = (H.size() > O.size()) ? H.size() : O.size();
+            std::vector<std::string> merged_lines;
+
+            for (size_t i = 0; i < max_len; ++i) {
+                bool hasH = (i < H.size());
+                bool hasO = (i < O.size());
+
+                if (hasH && hasO && H[i] == O[i]) {
+                    merged_lines.push_back(H[i]);
+                } else {
+                    merged_lines.push_back("<<<<<<< HEAD");
+                    if (hasH)
+                        merged_lines.push_back(H[i]);
+                    merged_lines.push_back("=======");
+                    if (hasO)
+                        merged_lines.push_back(O[i]);
+                    merged_lines.push_back(">>>>>>> " + branch_name);
+                }
+            }
+
+            conflict_messages.push_back("CONFLICT (content): Merge conflict in " + path);
+            conflict_paths.push_back(path);
+            workspace_updates.push_back(FileEntry(path, merged_lines));
+            clean_staged_entries.push_back(FileEntry(path, H));
+            continue;
+        }
+
+        // 8. Modified in both branches relative to base
         size_t max_len = B.size();
         if (H.size() > max_len) max_len = H.size();
         if (O.size() > max_len) max_len = O.size();
@@ -766,6 +814,22 @@ void Repository::merge(FileSystem& fs, const std::string& branch_name) {
         } else {
             clean_staged_entries.push_back(FileEntry(path, merged_lines));
             workspace_updates.push_back(FileEntry(path, merged_lines));
+        }
+    }
+
+    // Atomic check: prevent overwriting or deleting untracked files
+    for (size_t i = 0; i < ws_files.size(); ++i) {
+        const std::string& w_path = ws_files[i].get_path();
+        bool is_untracked = (find_entry_index(staging, w_path) == -1);
+        if (!is_untracked)
+            continue;
+
+        bool touched = (find_entry_index(workspace_updates, w_path) != -1) ||
+                       (std::find(workspace_deletions.begin(), workspace_deletions.end(), w_path) !=
+                        workspace_deletions.end());
+        if (touched) {
+            throw GitException("error: untracked working tree file '" + w_path +
+                               "' would be overwritten by merge");
         }
     }
 
