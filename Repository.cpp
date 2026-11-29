@@ -391,6 +391,93 @@ void Repository::branch_delete(const std::string& branch_name) {
     branches.erase(branches.begin() + idx);
 }
 
+bool Repository::has_uncommitted_changes(const FileSystem& fs) const {
+    std::vector<FileEntry> head_snap = get_head_snapshot();
+    std::vector<FileEntry> ws_files = fs.get_all_files_under(repo_root);
+    std::vector<FileEntry> sorted_staging = staging;
+    std::sort(sorted_staging.begin(), sorted_staging.end());
+
+    if (sorted_staging != head_snap)
+        return true;
+
+    for (size_t i = 0; i < sorted_staging.size(); ++i) {
+        int w_idx = find_entry_index(ws_files, sorted_staging[i].get_path());
+        if (w_idx == -1 || ws_files[w_idx].get_lines() != sorted_staging[i].get_lines())
+            return true;
+    }
+    return false;
+}
+
+void Repository::apply_snapshot_to_workspace(FileSystem& fs,
+                                             const std::vector<FileEntry>& target_snap) {
+    for (size_t i = 0; i < staging.size(); ++i) {
+        if (find_entry_index(target_snap, staging[i].get_path()) == -1) {
+            fs.delete_file_at_relative_path(repo_root, staging[i].get_path());
+        }
+    }
+    for (size_t i = 0; i < target_snap.size(); ++i) {
+        fs.write_file_at_relative_path(repo_root, target_snap[i].get_path(), target_snap[i].get_lines());
+    }
+    staging = target_snap;
+    std::sort(staging.begin(), staging.end());
+}
+
+void Repository::checkout(FileSystem& fs, const std::string& target) {
+    int b_idx = find_branch_index(target);
+    bool target_is_branch = (b_idx != -1);
+    int target_commit_id = -1;
+
+    if (target_is_branch) {
+        if (!is_detached && current_branch == target) {
+            std::cout << "Already on '" << target << "'\n";
+            return;
+        }
+        target_commit_id = branches[b_idx].get_commit_id();
+    } else if (is_all_digits(target)) {
+        int cid = -1;
+        try {
+            cid = std::stoi(target);
+        } catch (...) {
+            throw GitException("error: pathspec '" + target + "' did not match any commit");
+        }
+        if (find_commit(cid) == nullptr)
+            throw GitException("error: pathspec '" + target + "' did not match any commit");
+        target_commit_id = cid;
+    } else {
+        throw GitException("error: pathspec '" + target + "' did not match any branch or commit");
+    }
+
+    if (has_uncommitted_changes(fs))
+        throw GitException("error: your local changes would be overwritten by checkout; commit or reset them first");
+
+    std::vector<FileEntry> target_snap;
+    if (target_commit_id != -1) {
+        const Commit* tc = find_commit(target_commit_id);
+        if (tc != nullptr)
+            target_snap = tc->get_snapshot();
+    }
+
+    std::vector<FileEntry> ws_files = fs.get_all_files_under(repo_root);
+    for (size_t i = 0; i < ws_files.size(); ++i) {
+        bool is_untracked = (find_entry_index(staging, ws_files[i].get_path()) == -1);
+        if (is_untracked && find_entry_index(target_snap, ws_files[i].get_path()) != -1) {
+            throw GitException("error: untracked working tree file '" + ws_files[i].get_path() +
+                               "' would be overwritten by checkout");
+        }
+    }
+
+    apply_snapshot_to_workspace(fs, target_snap);
+
+    if (target_is_branch) {
+        current_branch = target;
+        is_detached = false;
+        detached_commit_id = -1;
+    } else {
+        is_detached = true;
+        detached_commit_id = target_commit_id;
+    }
+}
+
 // --- RepoManager ---
 
 RepoManager::RepoManager() {}
