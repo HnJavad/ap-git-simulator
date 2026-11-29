@@ -555,6 +555,24 @@ bool Repository::is_ancestor_commit(int anc_id, int desc_id) const {
     return std::find(desc_ancestors.begin(), desc_ancestors.end(), anc_id) != desc_ancestors.end();
 }
 
+int Repository::find_common_ancestor(int id1, int id2) const {
+    if (id1 == -1 || id2 == -1)
+        return -1;
+
+    std::vector<int> anc1 = collect_ancestors(id1);
+    std::vector<int> anc2 = collect_ancestors(id2);
+
+    // Commit IDs increase strictly over time, so the max common ID is an LCA.
+    int best_id = -1;
+    for (size_t i = 0; i < anc1.size(); ++i) {
+        if (std::find(anc2.begin(), anc2.end(), anc1[i]) != anc2.end()) {
+            if (anc1[i] > best_id)
+                best_id = anc1[i];
+        }
+    }
+    return best_id;
+}
+
 void Repository::merge(FileSystem& fs, const std::string& branch_name) {
     if (is_detached)
         throw GitException("fatal: cannot merge in detached HEAD state");
@@ -597,7 +615,152 @@ void Repository::merge(FileSystem& fs, const std::string& branch_name) {
         return;
     }
 
-    throw GitException("merge: three-way merge not implemented yet");
+    // Case 3: Clean three-way Auto-Merge
+    UserConfig* cfg = UserConfig::get_instance();
+    if (!cfg->is_configured())
+        throw GitException("fatal: author identity unknown (configure user.name and user.email)");
+
+    int lca_id = find_common_ancestor(head_id, target_id);
+    std::vector<FileEntry> base_snap;
+    if (lca_id != -1) {
+        const Commit* lca_commit = find_commit(lca_id);
+        if (lca_commit != nullptr)
+            base_snap = lca_commit->get_snapshot();
+    }
+    std::vector<FileEntry> head_snap = get_head_snapshot();
+
+    std::vector<std::string> all_paths;
+    for (size_t i = 0; i < base_snap.size(); ++i)
+        all_paths.push_back(base_snap[i].get_path());
+    for (size_t i = 0; i < head_snap.size(); ++i) {
+        if (std::find(all_paths.begin(), all_paths.end(), head_snap[i].get_path()) == all_paths.end())
+            all_paths.push_back(head_snap[i].get_path());
+    }
+    for (size_t i = 0; i < target_snap.size(); ++i) {
+        if (std::find(all_paths.begin(), all_paths.end(), target_snap[i].get_path()) == all_paths.end())
+            all_paths.push_back(target_snap[i].get_path());
+    }
+    std::sort(all_paths.begin(), all_paths.end());
+
+    std::vector<FileEntry> clean_staged_entries;
+    std::vector<FileEntry> workspace_updates;
+    std::vector<std::string> workspace_deletions;
+
+    for (size_t p = 0; p < all_paths.size(); ++p) {
+        const std::string& path = all_paths[p];
+        int b_idx = find_entry_index(base_snap, path);
+        int h_idx = find_entry_index(head_snap, path);
+        int o_idx = find_entry_index(target_snap, path);
+
+        bool in_base = (b_idx != -1);
+        bool in_head = (h_idx != -1);
+        bool in_other = (o_idx != -1);
+
+        std::vector<std::string> B = in_base ? base_snap[b_idx].get_lines() : std::vector<std::string>();
+        std::vector<std::string> H = in_head ? head_snap[h_idx].get_lines() : std::vector<std::string>();
+        std::vector<std::string> O = in_other ? target_snap[o_idx].get_lines() : std::vector<std::string>();
+
+        if (in_head == in_other && (!in_head || H == O)) {
+            if (in_head) {
+                clean_staged_entries.push_back(FileEntry(path, H));
+                workspace_updates.push_back(FileEntry(path, H));
+            } else {
+                workspace_deletions.push_back(path);
+            }
+            continue;
+        }
+
+        if (in_base && in_head && H == B) {
+            if (in_other) {
+                clean_staged_entries.push_back(FileEntry(path, O));
+                workspace_updates.push_back(FileEntry(path, O));
+            } else {
+                workspace_deletions.push_back(path);
+            }
+            continue;
+        }
+
+        if (in_base && in_other && O == B) {
+            if (in_head) {
+                clean_staged_entries.push_back(FileEntry(path, H));
+                workspace_updates.push_back(FileEntry(path, H));
+            } else {
+                workspace_deletions.push_back(path);
+            }
+            continue;
+        }
+
+        if (!in_base && in_head && !in_other) {
+            clean_staged_entries.push_back(FileEntry(path, H));
+            workspace_updates.push_back(FileEntry(path, H));
+            continue;
+        }
+
+        if (!in_base && !in_head && in_other) {
+            clean_staged_entries.push_back(FileEntry(path, O));
+            workspace_updates.push_back(FileEntry(path, O));
+            continue;
+        }
+
+        size_t max_len = B.size();
+        if (H.size() > max_len) max_len = H.size();
+        if (O.size() > max_len) max_len = O.size();
+
+        std::vector<std::string> merged_lines;
+        for (size_t i = 0; i < max_len; ++i) {
+            bool hasB = (i < B.size());
+            bool hasH = (i < H.size());
+            bool hasO = (i < O.size());
+
+            std::string bLine = hasB ? B[i] : "";
+            std::string hLine = hasH ? H[i] : "";
+            std::string oLine = hasO ? O[i] : "";
+
+            if (hasH == hasO && (!hasH || hLine == oLine)) {
+                if (hasH)
+                    merged_lines.push_back(hLine);
+            } else if (hasH == hasB && (!hasH || hLine == bLine)) {
+                if (hasO)
+                    merged_lines.push_back(oLine);
+            } else if (hasO == hasB && (!hasO || oLine == bLine)) {
+                if (hasH)
+                    merged_lines.push_back(hLine);
+            } else {
+                throw GitException("CONFLICT (content): Merge conflict in " + path);
+            }
+        }
+
+        clean_staged_entries.push_back(FileEntry(path, merged_lines));
+        workspace_updates.push_back(FileEntry(path, merged_lines));
+    }
+
+    for (size_t i = 0; i < workspace_deletions.size(); ++i) {
+        fs.delete_file_at_relative_path(repo_root, workspace_deletions[i]);
+    }
+    for (size_t i = 0; i < workspace_updates.size(); ++i) {
+        fs.write_file_at_relative_path(repo_root,
+                                       workspace_updates[i].get_path(),
+                                       workspace_updates[i].get_lines());
+    }
+
+    staging = clean_staged_entries;
+    std::sort(staging.begin(), staging.end());
+
+    std::string default_msg = "Merge branch '" + branch_name + "' into " + current_branch;
+    Commit* merge_commit = new Commit(next_commit_id++,
+                                      head_id,
+                                      target_id,
+                                      default_msg,
+                                      cfg->get_username(),
+                                      cfg->get_email(),
+                                      staging);
+    commits.push_back(merge_commit);
+
+    int curr_b_idx = find_branch_index(current_branch);
+    branches[curr_b_idx].set_commit_id(merge_commit->get_id());
+
+    std::cout << "[" << current_branch << " " << merge_commit->get_id()
+              << "] " << default_msg << '\n';
 }
 
 // --- RepoManager ---

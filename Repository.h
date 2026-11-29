@@ -107,6 +107,7 @@ private:
     void apply_snapshot_to_workspace(FileSystem& fs, const std::vector<FileEntry>& target_snap);
     std::vector<int> collect_ancestors(int start_id) const;
     bool is_ancestor_commit(int anc_id, int desc_id) const;
+    int find_common_ancestor(int id1, int id2) const;
 };
 
 class RepoManager {
