@@ -518,6 +518,12 @@ void Repository::diff(const FileSystem& fs, const std::string& file_name) const 
     }
 }
 
+void Repository::merge(FileSystem& fs, const std::string& branch_name) {
+    (void)fs;
+    (void)branch_name;
+    throw GitException("merge: not implemented yet");
+}
+
 // --- RepoManager ---
 
 RepoManager::RepoManager() {}

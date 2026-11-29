@@ -82,6 +82,7 @@ public:
     void branch_delete(const std::string& branch_name);
     void checkout(FileSystem& fs, const std::string& target);
     void diff(const FileSystem& fs, const std::string& file_name) const;
+    void merge(FileSystem& fs, const std::string& branch_name);
 
 private:
     Folder* repo_root;

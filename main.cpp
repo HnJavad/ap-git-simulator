@@ -211,6 +211,46 @@ void process_command(const std::string& line,
             return;
         }
 
+        if (sub == "branch") {
+            std::string arg1, arg2, extra;
+            if (!(ss >> arg1)) {
+                repo_manager.get_active_repo(fs)->branch_list();
+            } else if (arg1 == "-d") {
+                if (!(ss >> arg2) || (ss >> extra))
+                    throw GitException("git branch -d: invalid arguments");
+                repo_manager.get_active_repo(fs)->branch_delete(arg2);
+            } else {
+                if (ss >> extra)
+                    throw GitException("git branch: too many arguments");
+                repo_manager.get_active_repo(fs)->branch_create(arg1);
+            }
+            return;
+        }
+
+        if (sub == "checkout") {
+            std::string arg, extra;
+            if (!(ss >> arg) || (ss >> extra))
+                throw GitException("git checkout: invalid arguments");
+            repo_manager.get_active_repo(fs)->checkout(fs, arg);
+            return;
+        }
+
+        if (sub == "diff") {
+            std::string arg, extra;
+            if (!(ss >> arg) || (ss >> extra))
+                throw GitException("git diff: invalid arguments");
+            repo_manager.get_active_repo(fs)->diff(fs, arg);
+            return;
+        }
+
+        if (sub == "merge") {
+            std::string arg, extra;
+            if (!(ss >> arg) || (ss >> extra))
+                throw GitException("git merge: invalid arguments");
+            repo_manager.get_active_repo(fs)->merge(fs, arg);
+            return;
+        }
+
         throw GitException("git: '" + sub + "' is not a git command");
     }
 
