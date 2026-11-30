@@ -145,6 +145,8 @@ void Repository::add(FileSystem& fs, const std::string& target) {
             } else {
                 staging[s_idx].set_lines(ws_files[i].get_lines());
             }
+            if (is_merging)
+                resolve_conflict_path(ws_files[i].get_path());
         }
 
         for (int i = static_cast<int>(staging.size()) - 1; i >= 0; --i) {
@@ -152,7 +154,21 @@ void Repository::add(FileSystem& fs, const std::string& target) {
                 continue;
 
             if (find_entry_index(ws_files, staging[i].get_path()) == -1) {
+                std::string removed_path = staging[i].get_path();
                 staging.erase(staging.begin() + i);
+                if (is_merging)
+                    resolve_conflict_path(removed_path);
+            }
+        }
+
+        if (is_merging) {
+            for (int i = static_cast<int>(unresolved_conflicts.size()) - 1; i >= 0; --i) {
+                const std::string& c_path = unresolved_conflicts[i];
+                if (!is_path_under_prefix(c_path, dir_prefix))
+                    continue;
+                if (find_entry_index(ws_files, c_path) == -1) {
+                    unresolved_conflicts.erase(unresolved_conflicts.begin() + i);
+                }
             }
         }
 
@@ -177,8 +193,14 @@ void Repository::add(FileSystem& fs, const std::string& target) {
             staging[s_idx].set_lines(ws_file->get_lines());
         }
         std::sort(staging.begin(), staging.end());
+        if (is_merging)
+            resolve_conflict_path(rel_path);
     } else if (s_idx != -1) {
         staging.erase(staging.begin() + s_idx);
+        if (is_merging)
+            resolve_conflict_path(rel_path);
+    } else if (is_merging && resolve_conflict_path(rel_path)) {
+        // Conflict resolved by staging deletion of the file
     } else {
         throw GitException("fatal: pathspec '" + target + "' did not match any files");
     }
@@ -280,6 +302,9 @@ void Repository::status(const FileSystem& fs) const {
     std::vector<FileEntry> sorted_staging = staging;
     std::sort(sorted_staging.begin(), sorted_staging.end());
 
+    std::vector<std::string> sorted_conflicts = unresolved_conflicts;
+    std::sort(sorted_conflicts.begin(), sorted_conflicts.end());
+
     // 1. Staged changes
     std::vector<std::string> staged_lines;
     for (size_t i = 0; i < sorted_staging.size(); ++i) {
@@ -323,11 +348,20 @@ void Repository::status(const FileSystem& fs) const {
         }
     }
 
-    if (staged_lines.empty() && unstaged_lines.empty() && untracked_lines.empty()) {
-        std::cout << "nothing to commit, working tree clean\n";
+    if (sorted_conflicts.empty() && staged_lines.empty() &&
+        unstaged_lines.empty() && untracked_lines.empty()) {
+        if (is_merging)
+            std::cout << "All conflicts fixed but you are still merging.\n";
+        else
+            std::cout << "nothing to commit, working tree clean\n";
         return;
     }
 
+    if (!sorted_conflicts.empty()) {
+        std::cout << "\nUnmerged paths:\n";
+        for (size_t i = 0; i < sorted_conflicts.size(); ++i)
+            std::cout << "  conflict: " << sorted_conflicts[i] << '\n';
+    }
     if (!staged_lines.empty()) {
         std::cout << "\nStaged changes:\n";
         for (size_t i = 0; i < staged_lines.size(); ++i)
