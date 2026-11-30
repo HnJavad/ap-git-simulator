@@ -16,13 +16,27 @@ std::string trim_spaces(const std::string& s) {
     return s.substr(start, end - start);
 }
 
+std::string parse_strict_quoted(const std::string& raw, const std::string& err_msg) {
+    std::string s = trim_spaces(raw);
+    if (s.size() < 2 || s.front() != '"' || s.back() != '"')
+        throw GitException(err_msg);
+    if (s.find('"', 1) != s.size() - 1)
+        throw GitException(err_msg);
+    return s.substr(1, s.size() - 2);
+}
+
 std::string parse_config_value(const std::string& raw) {
     std::string s = trim_spaces(raw);
-    if (s.size() >= 2 && s.front() == '"' && s.back() == '"')
-        return s.substr(1, s.size() - 2);
-    if (!s.empty() && s.find(' ') == std::string::npos && s.find('"') == std::string::npos)
-        return s;
-    throw GitException("Invalid quoted string argument");
+    if (s.empty())
+        throw GitException("Invalid quoted string argument");
+    if (s.front() == '"')
+        return parse_strict_quoted(s, "Invalid quoted string argument");
+
+    for (size_t i = 0; i < s.size(); ++i) {
+        if (std::isspace(static_cast<unsigned char>(s[i])) || s[i] == '"')
+            throw GitException("Invalid quoted string argument");
+    }
+    return s;
 }
 
 void process_command(const std::string& line,
@@ -102,13 +116,16 @@ void process_command(const std::string& line,
     }
 
     if (cmd == "echo") {
-        size_t first_quote = trimmed.find('"');
-        size_t last_quote = trimmed.rfind('"');
-        if (first_quote == std::string::npos || last_quote == first_quote)
+        std::string rest = trim_spaces(trimmed.substr(4));
+        if (rest.empty() || rest[0] != '"')
             throw GitException("echo: text must be enclosed in double quotes");
 
-        std::string text = trimmed.substr(first_quote + 1, last_quote - first_quote - 1);
-        std::string after = trim_spaces(trimmed.substr(last_quote + 1));
+        size_t close_quote = rest.find('"', 1);
+        if (close_quote == std::string::npos)
+            throw GitException("echo: text must be enclosed in double quotes");
+
+        std::string text = rest.substr(1, close_quote - 1);
+        std::string after = trim_spaces(rest.substr(close_quote + 1));
 
         bool is_append = false;
         std::string file_part;
@@ -187,10 +204,8 @@ void process_command(const std::string& line,
                 throw GitException("git commit: expected -m \"<MESSAGE>\"");
             std::string rest;
             std::getline(ss, rest);
-            std::string s = trim_spaces(rest);
-            if (s.size() < 2 || s.front() != '"' || s.back() != '"')
-                throw GitException("git commit: message must be enclosed in double quotes");
-            std::string msg = s.substr(1, s.size() - 2);
+            std::string msg = parse_strict_quoted(
+                rest, "git commit: message must be enclosed in double quotes");
             repo_manager.get_active_repo(fs)->commit(fs, msg);
             return;
         }
