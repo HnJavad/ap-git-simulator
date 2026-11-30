@@ -249,6 +249,30 @@ void Repository::commit(const FileSystem& fs, const std::string& message) {
     std::vector<FileEntry> head_snap = get_head_snapshot();
     std::vector<FileEntry> ws_files = fs.get_all_files_under(repo_root);
 
+    if (is_merging) {
+        if (!unresolved_conflicts.empty())
+            throw GitException("error: Committing is not possible because you have unmerged files.");
+
+        int head_id = get_head_commit_id();
+        Commit* merge_commit = new Commit(next_commit_id++,
+                                          head_id,
+                                          merge_target_commit_id,
+                                          message,
+                                          cfg->get_username(),
+                                          cfg->get_email(),
+                                          staging);
+        commits.push_back(merge_commit);
+
+        int b_idx = find_branch_index(current_branch);
+        branches[b_idx].set_commit_id(merge_commit->get_id());
+        is_merging = false;
+        merge_target_commit_id = -1;
+
+        std::cout << "[" << current_branch << " " << merge_commit->get_id()
+                  << "] " << message << '\n';
+        return;
+    }
+
     if (staging == head_snap) {
         bool has_mod_or_untracked = false;
         for (size_t i = 0; i < staging.size(); ++i) {
