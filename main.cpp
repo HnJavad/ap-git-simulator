@@ -290,5 +290,6 @@ int main() {
         }
     }
 
+    UserConfig::destroy_instance();
     return 0;
 }

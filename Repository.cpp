@@ -14,6 +14,11 @@ UserConfig* UserConfig::get_instance() {
     return instance;
 }
 
+void UserConfig::destroy_instance() {
+    delete instance;
+    instance = nullptr;
+}
+
 void UserConfig::set_username(const std::string& name) {
     if (name.empty())
         throw GitException("Invalid user.name");

@@ -9,6 +9,7 @@
 class UserConfig {
 public:
     static UserConfig* get_instance();
+    static void destroy_instance();
 
     void set_username(const std::string& name);
     void set_email(const std::string& mail);
